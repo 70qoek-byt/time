@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>출퇴근 기록</title>
+  <style>
+    body { font-family: sans-serif; max-width: 640px; margin: 32px auto; padding: 0 16px; color: #222; }
+    h1 { margin-bottom: 8px; }
+    h2 { margin: 32px 0 0; font-size: 18px; }
+    button { padding: 12px 24px; font-size: 16px; margin-right: 8px; cursor: pointer; }
+    button.sm { padding: 4px 10px; font-size: 13px; margin: 0 2px; }
+    button.danger { color: #c0392b; }
+    button.sub { padding: 8px 14px; font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #ddd; padding: 8px 4px; text-align: center; }
+    .wrap { overflow-x: auto; }
+    .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 32px; }
+    .toolbar h2 { margin: 0; }
+    .toolbar .spacer { flex: 1; }
+    input[type="month"], input[type="date"], input[type="time"], input[type="number"] { padding: 6px 8px; font-size: 15px; }
+    .summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+    @media (min-width: 520px) { .summary { grid-template-columns: repeat(4, 1fr); } }
+    .card { background: #f5f5f5; border-radius: 8px; padding: 12px 8px; text-align: center; }
+    .card .label { font-size: 12px; color: #666; }
+    .card .value { font-size: 16px; font-weight: bold; margin-top: 4px; }
+    .empty { text-align: center; color: #888; padding: 16px 0; }
+    tr.selected { background: #eef5ff; }
+    .settings { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 12px; font-size: 14px; background: #fafafa; border: 1px solid #eee; border-radius: 8px; padding: 12px; }
+    .settings input[type="number"] { width: 70px; }
+    #msg { min-height: 20px; font-size: 13px; color: #c0392b; margin-top: 8px; }
+    .loc { text-decoration: none; margin-left: 2px; }
+    .bars { display: flex; align-items: flex-end; gap: 6px; height: 175px; position: relative; padding-top: 18px; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+    .bar-val { font-size: 11px; color: #555; margin-bottom: 2px; white-space: nowrap; }
+    .bar { width: 100%; max-width: 36px; background: #4a90d9; border-radius: 4px 4px 0 0; min-height: 0; }
+    .bar.over { background: #e67e22; border-radius: 4px 4px 0 0; }
+    .bar.base { border-radius: 0; }
+    .bar.open { background: repeating-linear-gradient(45deg, #bbb, #bbb 4px, #ddd 4px, #ddd 8px); }
+    .bar-stack { width: 100%; max-width: 36px; display: flex; flex-direction: column; }
+    .bar-lbl { font-size: 12px; margin-top: 4px; color: #666; }
+    .bar-lbl.today { font-weight: bold; color: #222; }
+    .std-line { position: absolute; left: 0; right: 0; border-top: 1px dashed #c0392b; pointer-events: none; }
+    .legend { font-size: 12px; color: #666; margin-top: 8px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: middle; }
+    dialog { border: 1px solid #ccc; border-radius: 10px; padding: 20px; width: min(340px, 90vw); }
+    dialog label { display: block; margin: 12px 0 4px; font-size: 13px; color: #555; }
+    dialog .row { margin-top: 20px; text-align: right; }
+    dialog .row button { padding: 8px 16px; font-size: 14px; margin: 0 0 0 6px; }
+  </style>
+</head>
+<body>
+  <h1>출퇴근 기록</h1>
+  <p id="now"></p>
+  <button onclick="clockIn()">출근</button>
+  <button onclick="clockOut()">퇴근</button>
+  <div id="msg"></div>
+
+  <div class="settings">
+    <label>기준 근무시간 <input type="number" id="s-standard" min="0" step="0.5" onchange="saveSettings()"> 시간</label>
+    <label>휴게시간 <input type="number" id="s-break" min="0" step="5" onchange="saveSettings()"> 분</label>
+    <label><input type="checkbox" id="s-gps" onchange="saveSettings()"> 출퇴근 시 위치 기록</label>
+  </div>
+
+  <div class="toolbar">
+    <h2>주별 대시보드</h2>
+    <span class="spacer"></span>
+    <button class="sub" onclick="moveWeek(-1)">◀</button>
+    <strong id="week-label" style="font-size:14px"></strong>
+    <button class="sub" onclick="moveWeek(1)">▶</button>
+    <button class="sub" onclick="weekOffset=0;render()">이번 주</button>
+  </div>
+  <div class="summary" style="grid-template-columns:repeat(2,1fr)" id="week-cards"></div>
+  <div class="card" style="margin-top:8px;text-align:left">
+    <div class="label" style="margin-bottom:8px">요일별 실근무시간 <span style="color:#999">(점선 = 기준 근무시간)</span></div>
+    <div id="week-chart"></div>
+  </div>
+  <div class="card" style="margin-top:8px;text-align:left">
+    <div class="label" style="margin-bottom:8px">최근 8주 추이 (주간 실근무 / 초과근무)</div>
+    <div id="trend-chart"></div>
+  </div>
+
+  <div class="toolbar">
+    <h2>월별 합계</h2>
+    <input type="month" id="month" onchange="render()">
+  </div>
+  <div class="summary">
+    <div class="card"><div class="label">출근일수</div><div class="value" id="sum-days">-</div></div>
+    <div class="card"><div class="label">총 근무시간</div><div class="value" id="sum-total">-</div></div>
+    <div class="card"><div class="label">일 평균</div><div class="value" id="sum-avg">-</div></div>
+    <div class="card"><div class="label">초과근무 합계</div><div class="value" id="sum-over">-</div></div>
+  </div>
+
+  <div class="toolbar">
+    <h2>일별 기록</h2>
+    <span class="spacer"></span>
+    <button class="sub" onclick="openEdit(null)">+ 기록 추가</button>
+    <button class="sub" onclick="exportCsv(false)">이 달 CSV</button>
+    <button class="sub" onclick="exportCsv(true)">전체 CSV</button>
+  </div>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th>실근무</th><th>초과</th><th>관리</th></tr></thead>
+      <tbody id="list"></tbody>
+    </table>
+  </div>
+
+  <h2>전체 월별 요약</h2>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>월</th><th>출근일수</th><th>총 근무시간</th><th>초과근무</th></tr></thead>
+      <tbody id="months"></tbody>
+    </table>
+  </div>
+
+  <dialog id="dlg">
+    <h3 id="dlg-title" style="margin:0">기록</h3>
+    <label for="e-date">날짜</label>
+    <input type="date" id="e-date">
+    <label for="e-in">출근 시각</label>
+    <input type="time" id="e-in">
+    <label for="e-out">퇴근 시각 (비워두면 미기록)</label>
+    <input type="time" id="e-out">
+    <label style="margin-top:12px"><input type="checkbox" id="e-next"> 퇴근이 다음 날 (야간 근무)</label>
+    <div class="row">
+      <button onclick="document.getElementById('dlg').close()">취소</button>
+      <button onclick="saveEdit()">저장</button>
+    </div>
+  </dialog>
+
+  <script>
+    const KEY = 'attendance';
+    const SKEY = 'attendance_settings';
+    const load = () => JSON.parse(localStorage.getItem(KEY) || '{}');
+    const save = (d) => localStorage.setItem(KEY, JSON.stringify(d));
+    const loadS = () => ({ standard: 8, breakMin: 60, gps: true, ...JSON.parse(localStorage.getItem(SKEY) || '{}') });
+    const dateKey = (dt) => new Date(dt).toLocaleDateString('sv-SE'); // YYYY-MM-DD
+    const today = () => dateKey(new Date());
+    const pad = (n) => String(n).padStart(2, '0');
+    const hm = (iso) => { if (!iso) return ''; const t = new Date(iso); return pad(t.getHours()) + ':' + pad(t.getMinutes()); };
+    const hhmm = (iso) => iso ? hm(iso) : '-';
+    const fmt = (m) => `${Math.floor(m / 60)}시간 ${m % 60}분`;
+    const locText = (l) => l ? `${l.lat},${l.lng}` : '';
+    const locLink = (l) => l ? `<a class="loc" title="${locText(l)}" target="_blank" rel="noopener" href="https://www.google.com/maps?q=${l.lat},${l.lng}">📍</a>` : '';
+    const setMsg = (t) => document.getElementById('msg').textContent = t || '';
+
+    // 실근무 = 총 시간 - 휴게시간, 초과 = 실근무 - 기준 근무시간
+    function calc(r) {
+      if (!r.in || !r.out) return null;
+      const s = loadS();
+      const gross = Math.floor((new Date(r.out) - new Date(r.in)) / 60000);
+      const net = Math.max(0, gross - s.breakMin);
+      const over = Math.max(0, net - Math.round(s.standard * 60));
+      return { gross, net, over };
+    }
+
+    function getPos() {
+      return new Promise((resolve) => {
+        if (!loadS().gps || !navigator.geolocation) return resolve(null);
+        navigator.geolocation.getCurrentPosition(
+          (p) => resolve({ lat: +p.coords.latitude.toFixed(5), lng: +p.coords.longitude.toFixed(5) }),
+          () => resolve(null),
+          { timeout: 8000, maximumAge: 60000 }
+        );
+      });
+    }
+
+    async function clockIn() {
+      setMsg('');
+      let d = load();
+      if (d[today()]?.in) return alert('이미 출근 기록이 있어요.');
+      const open = Object.keys(d).find(k => d[k].in && !d[k].out);
+      if (open) return alert(`${open} 퇴근 기록이 비어 있어요. 먼저 퇴근을 누르거나 기록을 수정하세요.`);
+      const loc = await getPos();
+      if (loadS().gps && !loc) setMsg('위치를 가져오지 못해 위치 없이 기록했어요.');
+      d = load();
+      d[today()] = { in: new Date().toISOString(), out: null, inLoc: loc, outLoc: null };
+      save(d); render();
+    }
+
+    async function clockOut() {
+      setMsg('');
+      let d = load();
+      // 야간 근무를 위해 날짜와 상관없이 퇴근이 비어 있는 가장 최근 출근을 찾는다
+      const open = Object.keys(d).sort().reverse().find(k => d[k].in && !d[k].out);
+      if (!open) return alert(d[today()]?.out ? '이미 퇴근 기록이 있어요.' : '먼저 출근을 기록하세요.');
+      const loc = await getPos();
+      if (loadS().gps && !loc) setMsg('위치를 가져오지 못해 위치 없이 기록했어요.');
+      d = load();
+      d[open].out = new Date().toISOString();
+      d[open].outLoc = loc;
+      save(d); render();
+    }
+
+    // ---------- 수정 / 삭제 / 추가 ----------
+    let editingKey = null;
+
+    function openEdit(key) {
+      editingKey = key;
+      const r = key ? load()[key] : null;
+      document.getElementById('dlg-title').textContent = key ? '기록 수정' : '기록 추가';
+      document.getElementById('e-date').value = key || today();
+      document.getElementById('e-in').value = r ? hm(r.in) : '09:00';
+      document.getElementById('e-out').value = r ? hm(r.out) : '';
+      document.getElementById('e-next').checked = !!(r && r.out && dateKey(r.out) !== key);
+      document.getElementById('dlg').showModal();
+    }
+
+    function saveEdit() {
+      const date = document.getElementById('e-date').value;
+      const ti = document.getElementById('e-in').value;
+      const to = document.getElementById('e-out').value;
+      const next = document.getElementById('e-next').checked;
+      if (!date || !ti) return alert('날짜와 출근 시각은 필수예요.');
+      const inD = new Date(`${date}T${ti}`);
+      let outD = null;
+      if (to) {
+        outD = new Date(`${date}T${to}`);
+        if (next) outD.setDate(outD.getDate() + 1);
+        if (outD <= inD) return alert('퇴근 시각이 출근 시각보다 늦어야 해요. 야간 근무라면 "다음 날"을 체크하세요.');
+      }
+      const d = load();
+      if (date !== editingKey && d[date] && !confirm(`${date}에 이미 기록이 있어요. 덮어쓸까요?`)) return;
+      const old = (editingKey && d[editingKey]) || {};
+      d[date] = { ...old, in: inD.toISOString(), out: outD ? outD.toISOString() : null };
+      if (editingKey && editingKey !== date) delete d[editingKey];
+      save(d);
+      document.getElementById('dlg').close();
+      document.getElementById('month').value = date.slice(0, 7);
+      render();
+    }
+
+    function del(key) {
+      if (!confirm(`${key} 기록을 삭제할까요?`)) return;
+      const d = load();
+      delete d[key];
+      save(d); render();
+    }
+
+    // ---------- CSV ----------
+    function exportCsv(all) {
+      const d = load();
+      const sel = document.getElementById('month').value;
+      const keys = Object.keys(d).sort().filter(k => all || k.startsWith(sel));
+      if (!keys.length) return alert('내보낼 기록이 없어요.');
+      const rows = [['날짜', '출근', '퇴근', '실근무(분)', '초과근무(분)', '출근위치', '퇴근위치']];
+      keys.forEach(k => {
+        const r = d[k], c = calc(r);
+        rows.push([k, hm(r.in), hm(r.out), c ? c.net : '', c ? c.over : '', locText(r.inLoc), locText(r.outLoc)]);
+      });
+      // 엑셀에서 한글이 깨지지 않도록 BOM을 앞에 붙인다
+      const csv = '\uFEFF' + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      a.download = all ? 'attendance_all.csv' : `attendance_${sel}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+
+    // ---------- 설정 ----------
+    function saveSettings() {
+      const standard = parseFloat(document.getElementById('s-standard').value);
+      const breakMin = parseInt(document.getElementById('s-break').value, 10);
+      localStorage.setItem(SKEY, JSON.stringify({
+        standard: isNaN(standard) ? 8 : standard,
+        breakMin: isNaN(breakMin) ? 60 : breakMin,
+        gps: document.getElementById('s-gps').checked
+      }));
+      render();
+    }
+
+    function loadSettingsUI() {
+      const s = loadS();
+      document.getElementById('s-standard').value = s.standard;
+      document.getElementById('s-break').value = s.breakMin;
+      document.getElementById('s-gps').checked = s.gps;
+    }
+
+    // ---------- 주별 대시보드 ----------
+    let weekOffset = 0; // 0 = 이번 주, -1 = 지난 주 ...
+    const DOW = ['월', '화', '수', '목', '금', '토', '일'];
+    const moveWeek = (n) => { weekOffset += n; render(); };
+    const mmdd = (dt) => `${pad(dt.getMonth() + 1)}.${pad(dt.getDate())}`;
+    const avgClock = (mins) => mins.length ? pad(Math.floor(mins.reduce((a, b) => a + b, 0) / mins.length / 60)) + ':' + pad(Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) % 60) : '-';
+
+    // 월요일 시작 기준 주의 7개 날짜 키 (offset 주 만큼 이동)
+    function weekDays(offset) {
+      const now = new Date();
+      const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) + offset * 7);
+      return Array.from({ length: 7 }, (_, i) => new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+    }
+
+    function weekStats(days, d) {
+      const rows = days.map(dt => { const k = dateKey(dt); return { k, dt, r: d[k], c: d[k] ? calc(d[k]) : null }; });
+      const worked = rows.filter(x => x.r);
+      const done = rows.filter(x => x.c);
+      const net = done.reduce((a, x) => a + x.c.net, 0);
+      const over = done.reduce((a, x) => a + x.c.over, 0);
+      const inMins = worked.map(x => { const t = new Date(x.r.in); return t.getHours() * 60 + t.getMinutes(); });
+      const outMins = done.map(x => { const t = new Date(x.r.out); return t.getHours() * 60 + t.getMinutes(); });
+      return { rows, worked, done, net, over, inMins, outMins };
+    }
+
+    function renderWeek(d) {
+      const s = loadS();
+      const days = weekDays(weekOffset);
+      const st = weekStats(days, d);
+      document.getElementById('week-label').textContent = `${days[0].getFullYear()}.${mmdd(days[0])} ~ ${mmdd(days[6])}` + (weekOffset === 0 ? ' (이번 주)' : '');
+
+      // 요약 카드: 목표(기준 x 근무일 수) 대비 달성률은 주 5일 기준
+      const goal = Math.round(s.standard * 60) * 5;
+      const pct = goal ? Math.round(st.net / goal * 100) : 0;
+      const card = (l, v) => `<div class="card"><div class="label">${l}</div><div class="value">${v}</div></div>`;
+      document.getElementById('week-cards').innerHTML =
+        card('출근일수', `${st.worked.length}일`) +
+        card('주간 실근무', st.done.length ? fmt(st.net) : '-') +
+        card('주간 초과근무', st.done.length ? fmt(st.over) : '-') +
+        card('주 5일 기준 달성률', st.done.length ? `${pct}%` : '-') +
+        card('평균 출근 시각', avgClock(st.inMins)) +
+        card('평균 퇴근 시각', avgClock(st.outMins));
+
+      // 요일별 막대 그래프 (기준 시간까지 파랑, 초과분 주황, 퇴근 전은 회색 줄무늬)
+      const todayK = today();
+      const maxMin = Math.max(Math.round(s.standard * 60) * 1.25, ...st.rows.map(x => x.c ? x.c.net : 0), 60);
+      const H = 110;
+      const stdPx = Math.round(Math.round(s.standard * 60) / maxMin * H);
+      document.getElementById('week-chart').innerHTML =
+        `<div class="bars"><div class="std-line" style="bottom:${stdPx + 32}px"></div>` +
+        st.rows.map((x, i) => {
+          let body = '', val = '';
+          if (x.c) {
+            const base = Math.min(x.c.net, Math.round(s.standard * 60));
+            const bh = Math.round(base / maxMin * H), oh = Math.round(x.c.over / maxMin * H);
+            body = `<div class="bar-stack"><div class="bar over" style="height:${oh}px;${oh ? '' : 'display:none'}"></div><div class="bar ${oh ? 'base' : ''}" style="height:${bh}px"></div></div>`;
+            val = `${(x.c.net / 60).toFixed(1)}h`;
+          } else if (x.r) {
+            body = `<div class="bar open" style="height:24px"></div>`;
+            val = '근무중';
+          }
+          return `<div class="bar-col"><div class="bar-val">${val}</div>${body}<div class="bar-lbl ${x.k === todayK ? 'today' : ''}">${DOW[i]}<br>${mmdd(x.dt)}</div></div>`;
+        }).join('') + `</div>` +
+        `<div class="legend"><i style="background:#4a90d9"></i>기준 이내<i style="background:#e67e22"></i>초과근무<i style="background:#bbb"></i>퇴근 기록 전</div>`;
+
+      // 최근 8주 추이
+      const weeks = [];
+      for (let o = -7; o <= 0; o++) {
+        const ws = weekStats(weekDays(o + 0), d);
+        const dd = weekDays(o);
+        weeks.push({ label: mmdd(dd[0]), net: ws.net, over: ws.over, sel: o === weekOffset });
+      }
+      const maxW = Math.max(...weeks.map(w => w.net), 60);
+      document.getElementById('trend-chart').innerHTML =
+        `<div class="bars" style="height:150px">` + weeks.map(w => {
+          const nh = Math.round(Math.max(0, w.net - w.over) / maxW * 90), oh = Math.round(w.over / maxW * 90);
+          return `<div class="bar-col"><div class="bar-val">${w.net ? (w.net / 60).toFixed(0) + 'h' : ''}</div>` +
+            `<div class="bar-stack"><div class="bar over" style="height:${oh}px;${oh ? '' : 'display:none'}"></div><div class="bar ${oh ? 'base' : ''}" style="height:${nh}px;${w.sel ? '' : 'opacity:.55'}"></div></div>` +
+            `<div class="bar-lbl ${w.sel ? 'today' : ''}">${w.label}</div></div>`;
+        }).join('') + `</div><div class="legend">막대 아래 날짜 = 해당 주의 월요일</div>`;
+    }
+
+    // ---------- 화면 ----------
+    function render() {
+      const d = load();
+      renderWeek(d);
+      const monthInput = document.getElementById('month');
+      if (!monthInput.value) monthInput.value = today().slice(0, 7);
+      const sel = monthInput.value;
+
+      const keys = Object.keys(d).sort().reverse().filter(k => k.startsWith(sel));
+      document.getElementById('list').innerHTML = keys.length
+        ? keys.map(k => {
+            const r = d[k], c = calc(r);
+            return `<tr>
+              <td>${k}</td>
+              <td>${hhmm(r.in)}${locLink(r.inLoc)}</td>
+              <td>${hhmm(r.out)}${locLink(r.outLoc)}</td>
+              <td>${c ? fmt(c.net) : '-'}</td>
+              <td>${c ? (c.over ? fmt(c.over) : '-') : '-'}</td>
+              <td><button class="sm" onclick="openEdit('${k}')">수정</button><button class="sm danger" onclick="del('${k}')">삭제</button></td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="6" class="empty">이 달의 기록이 없어요.</td></tr>';
+
+      // 퇴근까지 완료된 날만 시간 합계에 포함
+      const done = keys.map(k => calc(d[k])).filter(Boolean);
+      const total = done.reduce((a, c) => a + c.net, 0);
+      const over = done.reduce((a, c) => a + c.over, 0);
+      document.getElementById('sum-days').textContent = `${keys.length}일`;
+      document.getElementById('sum-total').textContent = done.length ? fmt(total) : '-';
+      document.getElementById('sum-avg').textContent = done.length ? fmt(Math.round(total / done.length)) : '-';
+      document.getElementById('sum-over').textContent = done.length ? fmt(over) : '-';
+
+      const byMonth = {};
+      Object.keys(d).forEach(k => {
+        const m = k.slice(0, 7), c = calc(d[k]);
+        byMonth[m] = byMonth[m] || { days: 0, net: 0, over: 0 };
+        byMonth[m].days++;
+        if (c) { byMonth[m].net += c.net; byMonth[m].over += c.over; }
+      });
+      const months = Object.keys(byMonth).sort().reverse();
+      document.getElementById('months').innerHTML = months.length
+        ? months.map(m => `<tr class="${m === sel ? 'selected' : ''}"><td>${m}</td><td>${byMonth[m].days}일</td><td>${fmt(byMonth[m].net)}</td><td>${byMonth[m].over ? fmt(byMonth[m].over) : '-'}</td></tr>`).join('')
+        : '<tr><td colspan="4" class="empty">기록이 없어요.</td></tr>';
+    }
+
+    setInterval(() => document.getElementById('now').textContent = new Date().toLocaleString('ko-KR'), 1000);
+    loadSettingsUI();
+    render();
+  </script>
+</body>
+</html>
